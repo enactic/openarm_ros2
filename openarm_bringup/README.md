@@ -23,7 +23,8 @@ ros2 launch openarm_bringup openarm.bimanual.launch.py arm_type:=v10 use_fake_ha
 ## Key Parameters
 
 - `arm_type` - Arm type: `v1.0`/`v10`/`openarm_v1.0` or `v2.0`/`v20`/`openarm_v2.0` (default: openarm_v2.0)
-- `use_fake_hardware` - Use fake hardware instead of real hardware (default: true)
+- `hardware_type` - `real`, `mock` or `external`. `external` starts no ros2_control; another process serves the controller interfaces and publishes `joint_states`. Overrides `use_fake_hardware` when supplied (default: empty)
+- `use_fake_hardware` - Use fake hardware instead of real hardware. Ignored when `hardware_type` is supplied (default: true)
 - `right_can_interface` - CAN interface to use for the right arm (default: can0)
 - `left_can_interface` - CAN interface to use for the left arm (default: can1)
 - `can_fd` - Use CAN-FD. Set to `false` for CAN 2.0 (default: true)
@@ -39,3 +40,6 @@ ros2 launch openarm_bringup openarm.bimanual.launch.py arm_type:=v10 use_fake_ha
 - Robot controller (joint trajectory or forward position)
 - Gripper controller
 - RViz2 visualization (unless `use_rviz:=false`)
+
+With `hardware_type:=external`, only the robot state publisher and RViz2
+start.

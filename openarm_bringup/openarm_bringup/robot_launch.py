@@ -41,11 +41,18 @@ def resolve_version(arm_type):
         f"Invalid arm_type: '{arm_type}'. Please specify openarm_v1.0 or openarm_v2.0.")
 
 
+def resolve_hardware(hardware_type, use_fake_hardware):
+    if hardware_type:
+        return hardware_type
+    return "mock" if use_fake_hardware.lower() in {"true", "1"} else "real"
+
+
 def start_robot(context, use_moveit=False):
     def arg(name):
         return LaunchConfiguration(name).perform(context)
 
     version = resolve_version(arg("arm_type"))
+    backend = resolve_hardware(arg("hardware_type"), arg("use_fake_hardware"))
     description_package = Path(
         get_package_share_directory(arg("description_package")))
     entry = (description_package / "assets/robot" / version / "urdf"
@@ -53,8 +60,8 @@ def start_robot(context, use_moveit=False):
     mappings = {
         "arm_type": arg("arm_type"),
         "bimanual": "true",
-        "use_fake_hardware": arg("use_fake_hardware"),
-        "ros2_control": "true",
+        "use_fake_hardware": "true" if backend == "mock" else "false",
+        "ros2_control": "false" if backend == "external" else "true",
         "left_can_interface": arg("left_can_interface"),
         "right_can_interface": arg("right_can_interface"),
         "can_fd": arg("can_fd"),
@@ -94,7 +101,6 @@ def start_robot(context, use_moveit=False):
         / "config/controllers"
         / arg("controllers_file")
     )
-    controller = arg("robot_controller")
     actions = [
         Node(
             package="robot_state_publisher",
@@ -103,28 +109,32 @@ def start_robot(context, use_moveit=False):
             parameters=[model],
             output="screen",
         ),
-        Node(
-            package="controller_manager",
-            executable="ros2_control_node",
-            namespace=namespace,
-            parameters=[model, str(controllers_file)],
-            output="both",
-        ),
-        Node(
-            package="controller_manager",
-            executable="spawner",
-            namespace=namespace,
-            arguments=[
-                "joint_state_broadcaster",
-                f"left_{controller}",
-                f"right_{controller}",
-                "left_gripper_controller",
-                "right_gripper_controller",
-                "-c",
-                manager_name,
-            ],
-        ),
     ]
+    if backend != "external":
+        controller = arg("robot_controller")
+        actions += [
+            Node(
+                package="controller_manager",
+                executable="ros2_control_node",
+                namespace=namespace,
+                parameters=[model, str(controllers_file)],
+                output="both",
+            ),
+            Node(
+                package="controller_manager",
+                executable="spawner",
+                namespace=namespace,
+                arguments=[
+                    "joint_state_broadcaster",
+                    f"left_{controller}",
+                    f"right_{controller}",
+                    "left_gripper_controller",
+                    "right_gripper_controller",
+                    "-c",
+                    manager_name,
+                ],
+            ),
+        ]
     if moveit:
         moveit_package = Path(
             get_package_share_directory("openarm_bimanual_moveit_config")
@@ -183,9 +193,15 @@ def generate_launch_description(use_moveit=False):
             description="Arm type. Accepts: v1.0, v10, openarm_v1.0, v2.0, v20, openarm_v2.0, etc.",
         ),
         DeclareLaunchArgument(
+            "hardware_type",
+            default_value="",
+            choices=["", "external", "mock", "real"],
+            description="real, mock or external. external starts no ros2_control; another process serves the controller interfaces (command topics or trajectory actions) and publishes joint_states. Overrides use_fake_hardware when supplied.",
+        ),
+        DeclareLaunchArgument(
             "use_fake_hardware",
             default_value="true",
-            description="Use fake hardware instead of real hardware.",
+            description="Use fake hardware instead of real hardware. Ignored when hardware_type is supplied.",
         ),
         DeclareLaunchArgument(
             "robot_controller",
