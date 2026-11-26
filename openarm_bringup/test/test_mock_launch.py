@@ -36,7 +36,7 @@ CONTROLLERS = {
 
 
 @launch_pytest.fixture
-def launch_description(arm_type, arm_prefix):
+def launch_description(arm_type, arm_prefix, use_rviz):
     launch_file = os.path.join(
         get_package_share_directory("openarm_bringup"),
         "launch", "openarm.bimanual.launch.py")
@@ -46,6 +46,7 @@ def launch_description(arm_type, arm_prefix):
             launch_arguments={
                 "arm_type": arm_type,
                 "arm_prefix": arm_prefix,
+                "use_rviz": use_rviz,
             }.items(),
         ),
         launch_pytest.actions.ReadyToTest(),
@@ -89,13 +90,17 @@ def wait_for_rviz(node, namespace):
     pytest.fail(f"RViz doesn't subscribe to {topic}")
 
 
-@pytest.mark.parametrize("arm_type, arm_prefix", [
-    ("v10", ""),
-    ("v20", ""),
-    ("v20", "leader"),
+@pytest.mark.parametrize("arm_type, arm_prefix, use_rviz", [
+    ("v10", "", "true"),
+    ("v20", "", "true"),
+    ("v20", "leader", "true"),
+    ("v20", "", "false"),
 ])
 @pytest.mark.launch(fixture=launch_description)
-def test_bringup(node, arm_type, arm_prefix):
+def test_bringup(node, arm_type, arm_prefix, use_rviz):
     namespace = f"/{arm_prefix}" if arm_prefix else ""
     wait_for_controllers(node, namespace)
-    wait_for_rviz(node, namespace)
+    if use_rviz == "true":
+        wait_for_rviz(node, namespace)
+    else:
+        assert "rviz2" not in node.get_node_names()

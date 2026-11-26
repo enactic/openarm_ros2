@@ -29,6 +29,7 @@ ros2 launch openarm_bringup openarm.bimanual.launch.py arm_type:=v10 use_fake_ha
 - `can_fd` - Use CAN-FD. Set to `false` for CAN 2.0 (default: true)
 - `robot_controller` - Controller type: `joint_trajectory_controller` (default) or `forward_position_controller`
 - `arm_prefix` - Namespace for the robot's nodes and topics, for example `leader` (default: empty, no namespace)
+- `use_rviz` - Start RViz (default: true)
 
 ## What Gets Launched
 
@@ -37,4 +38,4 @@ ros2 launch openarm_bringup openarm.bimanual.launch.py arm_type:=v10 use_fake_ha
 - Joint state broadcaster
 - Robot controller (joint trajectory or forward position)
 - Gripper controller
-- RViz2 visualization
+- RViz2 visualization (unless `use_rviz:=false`)

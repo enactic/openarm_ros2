@@ -20,6 +20,7 @@ from pathlib import Path
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, OpaqueFunction
+from launch.conditions import IfCondition
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 import xacro
@@ -158,6 +159,7 @@ def start_robot(context, use_moveit=False):
             remappings=[("/robot_description", "robot_description")],
             parameters=rviz_parameters,
             output="log",
+            condition=IfCondition(LaunchConfiguration("use_rviz")),
         )
     )
     return actions
@@ -223,6 +225,11 @@ def generate_launch_description(use_moveit=False):
             "can_fd",
             default_value="true",
             description="Use CAN-FD. Set to false for CAN 2.0.",
+        ),
+        DeclareLaunchArgument(
+            "use_rviz",
+            default_value="true",
+            description="Start RViz.",
         ),
     ]
     return LaunchDescription(
