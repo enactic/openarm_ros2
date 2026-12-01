@@ -147,7 +147,8 @@ class OpenArmHW : public hardware_interface::SystemInterface {
 
   // Helper methods
   void return_to_zero();
-  bool parse_config(const hardware_interface::HardwareInfo& info);
+  bool parse_config(const hardware_interface::HardwareInfo& info,
+                    bool explicit_bindings);
   void generate_joint_names();
 
   // Gripper mapping functions

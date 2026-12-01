@@ -29,7 +29,8 @@ namespace openarm_hardware {
 
 OpenArmHW::OpenArmHW() = default;
 
-bool OpenArmHW::parse_config(const hardware_interface::HardwareInfo& info) {
+bool OpenArmHW::parse_config(const hardware_interface::HardwareInfo& info,
+                             bool explicit_bindings) {
   // Parse CAN interface (default: can0)
   auto it = info.hardware_parameters.find("can_interface");
   can_interface_ = (it != info.hardware_parameters.end()) ? it->second : "can0";
@@ -39,16 +40,26 @@ bool OpenArmHW::parse_config(const hardware_interface::HardwareInfo& info) {
   it = info.hardware_parameters.find("arm_prefix");
   arm_prefix_ = (it != info.hardware_parameters.end()) ? it->second : "";
 
-  // Parse gripper enable (default: true for V10)
-  it = info.hardware_parameters.find("hand");
-  if (it == info.hardware_parameters.end()) {
-    hand_ = true;  // Default to true for V10
-  } else {
-    // Handle both "true"/"True" and "false"/"False"
-    std::string value = it->second;
-    std::transform(value.begin(), value.end(), value.begin(), ::tolower);
-    hand_ = (value == "true");
+  const auto type = info.hardware_parameters.find("ee_type");
+  const auto hand = info.hardware_parameters.find("hand");
+  ee_type_ = type != info.hardware_parameters.end()
+                 ? type->second
+                 : (explicit_bindings && hand == info.hardware_parameters.end()
+                        ? ""
+                        : "parallel_link");
+  if (ee_type_ == "None" || ee_type_ == "null") ee_type_.clear();
+  if (!ee_type_.empty() && ee_type_ != "parallel_link" &&
+      ee_type_ != "pinch_gripper") {
+    RCLCPP_ERROR(rclcpp::get_logger("OpenArmHW"), "Unsupported ee_type: %s",
+                 ee_type_.c_str());
+    return false;
   }
+  if (hand != info.hardware_parameters.end()) {
+    std::string enabled = hand->second;
+    std::transform(enabled.begin(), enabled.end(), enabled.begin(), ::tolower);
+    if (enabled != "true") ee_type_.clear();
+  }
+  hand_ = !ee_type_.empty();
 
   // Parse CAN-FD enable (default: true for V10)
   it = info.hardware_parameters.find("can_fd");
@@ -72,11 +83,6 @@ bool OpenArmHW::parse_config(const hardware_interface::HardwareInfo& info) {
       kd_[i - 1] = std::stod(it->second);
     }
   }
-  // Parse ee_type (default: parallel_link for v10)
-  it = info.hardware_parameters.find("ee_type");
-  ee_type_ =
-      (it != info.hardware_parameters.end()) ? it->second : "parallel_link";
-
   RCLCPP_INFO(rclcpp::get_logger("OpenArmHW"),
               "Configuration: CAN=%s, arm_prefix=%s, hand=%s, can_fd=%s",
               can_interface_.c_str(), arm_prefix_.c_str(),
@@ -117,16 +123,14 @@ hardware_interface::CallbackReturn OpenArmHW::on_init(
       CallbackReturn::SUCCESS) {
     return CallbackReturn::ERROR;
   }
-  // Parse configuration
-  if (!parse_config(info)) {
-    return CallbackReturn::ERROR;
-  }
-
   const bool has_motor_mapping = std::any_of(
       info.joints.begin(), info.joints.end(), [](const auto& joint) {
         return joint.parameters.count("motor_id") != 0 ||
                joint.parameters.count("motor_role") != 0;
       });
+  if (!parse_config(info, has_motor_mapping)) {
+    return CallbackReturn::ERROR;
+  }
   auto arm_motor_types = DEFAULT_MOTOR_TYPES;
   auto arm_send_ids = DEFAULT_SEND_CAN_IDS;
   auto arm_recv_ids = DEFAULT_RECV_CAN_IDS;
