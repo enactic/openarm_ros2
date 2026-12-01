@@ -86,9 +86,6 @@ def load_hardware_profile(selector, preset, directory):
             raise ValueError(
                 f'Custom preset {preset!r} requires hardware_type:=<path-to-yaml> '
                 'or hardware_type:=external')
-        if selector == 'real':
-            # Standard real bringup still uses the systems in the description.
-            return '', {}
         path = directory / STANDARD_BIMANUAL[preset] / f'{selector}.yaml'
     path = path.resolve()
     if not path.is_file():
@@ -175,7 +172,19 @@ def start_robot(context, with_moveit=False, move_group_only=False):
     runtime = config.get('runtime', 'ros2_control')
     if runtime not in ('ros2_control', 'mujoco'):
         raise ValueError(f'Unknown runtime {runtime!r} in {hardware_config}')
-    if runtime == "mujoco":
+    if selector == "real":
+        fd = arg("can_fd").lower()
+        if fd not in {"", "true", "false", "1", "0"}:
+            raise ValueError("can_fd must be true or false")
+        for side in ("left", "right"):
+            params = config["systems"][f"openarm_{side}_hardware_interface"]["params"]
+            interface = arg(f"{side}_can_interface")
+            if interface:
+                params["can_interface"] = interface
+            if fd:
+                params["can_fd"] = fd in {"true", "1"}
+        hardware_config = write_hardware_config(config, cleanup)
+    elif runtime == "mujoco":
         for system in config["systems"].values():
             if system.get("plugin") == "mujoco_ros2_control/MujocoSystemInterface":
                 params = system.setdefault("params", {})
@@ -193,9 +202,6 @@ def start_robot(context, with_moveit=False, move_group_only=False):
         "use_fake_hardware": "false",
         "hardware_config": hardware_config,
     }
-    if selector == "real":
-        mappings.update({name: arg(name) for name in (
-            "left_can_interface", "right_can_interface", "can_fd")})
 
     moveit = None
     if with_moveit:
@@ -375,7 +381,7 @@ def generate_launch_description(with_moveit=False, move_group_only=False):
         DeclareLaunchArgument(
             "hardware_type",
             default_value="",
-            description="Installed hardware profile name or YAML path; real and external select built-in launch modes",
+            description="Installed hardware profile name or YAML path; external uses a separate control process",
         ),
         DeclareLaunchArgument("use_fake_hardware", default_value="true"),
         DeclareLaunchArgument(
@@ -398,9 +404,9 @@ def generate_launch_description(with_moveit=False, move_group_only=False):
             description='Controller YAML path, relative to runtime_config_package/config/controllers or absolute',
         ),
         DeclareLaunchArgument("arm_prefix", default_value=""),
-        DeclareLaunchArgument("left_can_interface", default_value="can1"),
-        DeclareLaunchArgument("right_can_interface", default_value="can0"),
-        DeclareLaunchArgument("can_fd", default_value="true"),
+        DeclareLaunchArgument("left_can_interface", default_value=""),
+        DeclareLaunchArgument("right_can_interface", default_value=""),
+        DeclareLaunchArgument("can_fd", default_value=""),
         DeclareLaunchArgument("use_rviz", default_value="true"),
     ]
     return LaunchDescription(

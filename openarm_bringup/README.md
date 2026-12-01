@@ -37,7 +37,7 @@ For the two stock assemblies, `v1/default_bimanual` and `v2/default_bimanual`, a
 | Backend | Behavior |
 | --- | --- |
 | `mock` | Uses `mock_components/GenericSystem` with the standard V1 or V2 configuration. |
-| `real` | Uses OpenArm CAN hardware. The default path uses the systems from `openarm_description`. |
+| `real` | Loads the matching V1 or V2 `real.yaml`, with explicit motor bindings and the component gain profiles. |
 | `mujoco` | Runs the V2 bimanual simulation inside `mujoco_ros2_control` and uses simulation time. |
 | `external` | Publishes the model and starts optional RViz. Supply joint states from an external process. The MoveIt demo also starts `move_group`. |
 
@@ -58,9 +58,9 @@ Omit `mujoco_model` to use the default pedestal scene if `openarm_mujoco` and it
 | --- | --- |
 | `robot_preset` | Selects the assembly in the description. The MoveIt demo provides planning configurations for the two standard bimanual presets. |
 | `arm_type` | Legacy shorthand for selecting the default bimanual preset when `robot_preset` is omitted. Defaults to V2. |
-| `hardware_type` | Installed profile name, custom YAML path, or built-in `real` / `external` mode. Takes precedence over `use_fake_hardware`. |
+| `hardware_type` | Installed profile name, custom YAML path, or `external` mode. Takes precedence over `use_fake_hardware`. |
 | `use_fake_hardware` | Selects the default backend when `hardware_type` is omitted. Defaults to `true`. |
-| `left_can_interface`, `right_can_interface`, `can_fd` | CAN settings for the default real path. Defaults are `can1`, `can0`, and `true`. |
+| `left_can_interface`, `right_can_interface`, `can_fd` | Override the built-in `real` profile per key. Its effective defaults are `can1`, `can0`, and `true`. Explicit YAML paths use their own CAN settings. |
 | `mujoco_model`, `mujoco_headless` | Scene and viewer defaults for the official MuJoCo hardware plugin when the profile omits the corresponding system parameters. |
 | `controllers_file` | Controller parameters. Use an absolute path or a filename under `runtime_config_package/config/controllers`. Stock bimanual launch files have defaults. |
 | `robot_controller` | Arm controller to start for a stock bimanual assembly using native ROS parameters. Defaults to `joint_trajectory_controller`. |
