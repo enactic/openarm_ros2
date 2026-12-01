@@ -15,6 +15,8 @@ from launch_ros.actions import Node
 import xacro
 import yaml
 
+from .control_config import compile_controllers
+
 V1_ARM_TYPES = {"v1.0", "v10", "v1_0",
                 "openarm_v1.0", "openarm_v10", "openarm_v1_0"}
 V2_ARM_TYPES = {"v2.0", "v20", "v2_0",
@@ -24,6 +26,13 @@ STANDARD_BIMANUAL = {
     'v1/default_bimanual': 'openarm_v1.0',
     'v2/default_bimanual': 'openarm_v2.0',
 }
+
+
+class _RosParameterDumper(yaml.SafeDumper):
+    """Expand shared values because the ROS parameter parser rejects YAML aliases."""
+
+    def ignore_aliases(self, data):
+        return True
 
 
 def resolve_preset(arm_type, robot_preset):
@@ -110,6 +119,19 @@ def resolve_controllers_file(filename, preset, with_moveit, package):
     return path
 
 
+def load_controller_profile(path):
+    # Native ROS files put parameters under ros__parameters and go straight to the manager.
+    data = yaml.safe_load(path.read_text())
+    if not isinstance(data, dict) or 'controllers' not in data:
+        return None
+
+    def native_node(value):
+        return isinstance(value, dict) and (
+            'ros__parameters' in value or any(native_node(child) for child in value.values()))
+
+    return None if native_node(data['controllers']) else data
+
+
 def start_robot(context, with_moveit=False):
     def arg(name): return LaunchConfiguration(name).perform(context)
     if context.launch_configurations.get("hardware_config"):
@@ -183,12 +205,30 @@ def start_robot(context, with_moveit=False):
     manager_name = (
         f"/{namespace}/controller_manager" if namespace else "/controller_manager"
     )
-    controller_files = []
-    if selector != 'external':
-        path = resolve_controllers_file(
-            arg('controllers_file'), preset, with_moveit, arg('runtime_config_package'))
-        if path is not None:
-            controller_files.append(str(path))
+    controller_file = resolve_controllers_file(
+        arg('controllers_file'), preset, with_moveit, arg(
+            'runtime_config_package')
+    ) if selector != 'external' else None
+    profile = load_controller_profile(
+        controller_file) if controller_file else None
+    startup = {}
+    if profile is not None:
+        preset_file = description_package / 'presets' / f'{preset}.yaml'
+        preset_config = yaml.safe_load(preset_file.read_text())
+        systems = config.get('systems', preset_config.get('systems', {}))
+        ros_params, startup = compile_controllers(
+            profile, systems, preset_config, description)
+        directory = tempfile.TemporaryDirectory(prefix='openarm-control-')
+        cleanup.append(directory)
+        controller_file = Path(directory.name) / 'controllers.yaml'
+        controller_file.write_text(
+            yaml.dump(ros_params, Dumper=_RosParameterDumper))
+    elif controller_file and preset in STANDARD_BIMANUAL:
+        controller = arg('robot_controller')
+        startup = {'active': [
+            'joint_state_broadcaster', f'left_{controller}', f'right_{controller}',
+            'left_gripper_controller', 'right_gripper_controller',
+        ]}
     actions = [
         Node(
             package="robot_state_publisher",
@@ -207,6 +247,7 @@ def start_robot(context, with_moveit=False):
             OnShutdown(on_shutdown=remove_temporary_files)))
     if selector != "external":
         # The MuJoCo plugin steps the simulation inside its own control node.
+        controller_files = [str(controller_file)] if controller_file else []
         actions.append(
             Node(
                 package="mujoco_ros2_control" if runtime == "mujoco" else "controller_manager",
@@ -216,14 +257,21 @@ def start_robot(context, with_moveit=False):
                 output="screen",
             )
         )
-        if preset in STANDARD_BIMANUAL:
-            controller = arg("robot_controller")
+        for state, controllers in startup.items():
+            if not controllers:
+                continue
+            flags = ["--inactive"] if state == "inactive" else []
             actions.append(Node(
-                package="controller_manager", executable="spawner", namespace=namespace,
+                package="controller_manager",
+                executable="spawner",
+                namespace=namespace,
                 arguments=[
-                    "joint_state_broadcaster", f"left_{controller}", f"right_{controller}",
-                    "left_gripper_controller", "right_gripper_controller",
-                    "-c", manager_name, "--controller-manager-timeout", "60",
+                    *controllers,
+                    *flags,
+                    "-c",
+                    manager_name,
+                    "--controller-manager-timeout",
+                    "60",
                 ],
             ))
     if moveit:

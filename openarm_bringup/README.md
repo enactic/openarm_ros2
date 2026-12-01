@@ -61,7 +61,7 @@ Omit `mujoco_model` to use the default pedestal scene if `openarm_mujoco` and it
 
 ## Hardware and Controller Configuration
 
-For custom assemblies, bringup passes an explicitly selected native `controllers_file` to the controller manager. With no controller file it loads only the selected hardware. Automatic startup of the stock arm and gripper controllers is limited to the standard assemblies.
+Select hardware with `hardware_type` and the controller configuration with `controllers_file`. Both can be used with a custom assembly.
 
 Selecting a hardware YAML replaces the robot preset's `systems`. Put CAN device settings in the system's `params`. Bringup passes the selected configuration to the description's `hardware_config` Xacro argument internally. For example:
 
@@ -70,3 +70,29 @@ ros2 launch openarm_bringup openarm.bimanual.launch.py hardware_type:=/path/to/m
 ```
 
 The optional top-level `runtime` chooses the process that hosts the controllers. It defaults to `ros2_control`, which starts the standard controller manager and loads the hardware plugin declared by each system, including third-party plugins. Set `runtime: mujoco` for a profile that needs the MuJoCo control node and simulation time. The [V2 MuJoCo profile](config/hardware/openarm_v2.0/mujoco.yaml) shows the separate runtime and plugin settings. An explicit `mujoco_model` or `headless` in the system's `params` takes precedence over the launch default.
+
+A native controller YAML with `ros__parameters` is passed directly to ros2_control. Alternatively, an OpenArm controller file can declare `controllers` by component and stable joint key, with optional `idx` order and `initial_state`. Its `controller_manager.update_rate` sets the read/update/write loop frequency. Bringup resolves joint names and interfaces from the selected hardware and assembled URDF, then loads the listed controllers. Custom assemblies without a startup list can use the controller manager directly.
+
+A trajectory controller can read a joint without commanding it. Set `command_joints` under the component using keys from its selected `joints`. Omitting the field commands every selected joint of that component. An empty list makes the component read-only for this controller. The command list follows the controller's joint order, including its optional `idx` values.
+
+```yaml
+controllers:
+  trajectory:
+    type: joint_trajectory_controller/JointTrajectoryController
+    components:
+      primary_arm: {joints: [joint1, joint2], command_joints: [joint1]}
+      secondary_arm: {joints: [joint1], command_joints: []}
+    command_interfaces: [position]
+    state_interfaces: [position]
+```
+
+This controller reads three joint positions and commands only `primary_arm.joint1`. Use a `joint_state_broadcaster` when all joints are read-only.
+
+The [teleoperation controller file](config/controllers/teleop.yaml) starts the position controllers and configures the trajectory controllers as inactive. Use it with the standard mock systems:
+
+```bash
+ros2 launch openarm_bringup openarm.bimanual.launch.py hardware_type:=mock controllers_file:=teleop.yaml
+ros2 control switch_controllers --strict \
+  --deactivate left_forward_position_controller right_forward_position_controller \
+  --activate left_joint_trajectory_controller right_joint_trajectory_controller
+```
