@@ -15,7 +15,7 @@ from launch_ros.actions import Node
 import xacro
 import yaml
 
-from .control_config import compile_controllers
+from .control_config import ROS2_CONTROL_MANAGER, compile_controllers, moveit_parameters
 
 V1_ARM_TYPES = {"v1.0", "v10", "v1_0",
                 "openarm_v1.0", "openarm_v10", "openarm_v1_0"}
@@ -132,7 +132,7 @@ def load_controller_profile(path):
     return None if native_node(data['controllers']) else data
 
 
-def start_robot(context, with_moveit=False):
+def start_robot(context, with_moveit=False, move_group_only=False):
     def arg(name): return LaunchConfiguration(name).perform(context)
     if context.launch_configurations.get("hardware_config"):
         raise ValueError(
@@ -208,36 +208,37 @@ def start_robot(context, with_moveit=False):
     controller_file = resolve_controllers_file(
         arg('controllers_file'), preset, with_moveit, arg(
             'runtime_config_package')
-    ) if selector != 'external' else None
+    ) if selector != 'external' or with_moveit else None
     profile = load_controller_profile(
         controller_file) if controller_file else None
     startup = {}
-    if profile is not None:
+    if profile is not None and selector == 'external':
+        if profile.get('moveit_controller_manager') != ROS2_CONTROL_MANAGER:
+            raise ValueError(
+                'Select the matching hardware profile to resolve Simple controller joints')
+        moveit.trajectory_execution = moveit_parameters(profile, {}, namespace)
+    elif profile is not None:
         preset_file = description_package / 'presets' / f'{preset}.yaml'
         preset_config = yaml.safe_load(preset_file.read_text())
         systems = config.get('systems', preset_config.get('systems', {}))
         ros_params, startup = compile_controllers(
             profile, systems, preset_config, description)
-        directory = tempfile.TemporaryDirectory(prefix='openarm-control-')
-        cleanup.append(directory)
-        controller_file = Path(directory.name) / 'controllers.yaml'
-        controller_file.write_text(
-            yaml.dump(ros_params, Dumper=_RosParameterDumper))
+        if with_moveit:
+            moveit.trajectory_execution = moveit_parameters(
+                profile, ros_params, namespace)
+        if not move_group_only:
+            directory = tempfile.TemporaryDirectory(prefix='openarm-control-')
+            cleanup.append(directory)
+            controller_file = Path(directory.name) / 'controllers.yaml'
+            controller_file.write_text(
+                yaml.dump(ros_params, Dumper=_RosParameterDumper))
     elif controller_file and preset in STANDARD_BIMANUAL:
         controller = arg('robot_controller')
         startup = {'active': [
             'joint_state_broadcaster', f'left_{controller}', f'right_{controller}',
             'left_gripper_controller', 'right_gripper_controller',
         ]}
-    actions = [
-        Node(
-            package="robot_state_publisher",
-            executable="robot_state_publisher",
-            namespace=namespace,
-            parameters=[model, clock],
-            output="screen",
-        ),
-    ]
+    actions = []
     if cleanup:
         def remove_temporary_files(event, context):
             for directory in cleanup:
@@ -245,7 +246,12 @@ def start_robot(context, with_moveit=False):
 
         actions.append(RegisterEventHandler(
             OnShutdown(on_shutdown=remove_temporary_files)))
-    if selector != "external":
+    if not move_group_only:
+        actions.append(Node(
+            package='robot_state_publisher', executable='robot_state_publisher',
+            namespace=namespace, parameters=[model, clock], output='screen',
+        ))
+    if not move_group_only and selector != "external":
         # The MuJoCo plugin steps the simulation inside its own control node.
         controller_files = [str(controller_file)] if controller_file else []
         actions.append(
@@ -278,6 +284,18 @@ def start_robot(context, with_moveit=False):
         moveit_package = Path(
             get_package_share_directory("openarm_bimanual_moveit_config")
         )
+        if move_group_only:
+            from launch.actions import GroupAction
+            from launch_ros.actions import PushROSNamespace, SetParameter
+            from moveit_configs_utils.launches import generate_move_group_launch
+
+            planner_actions = [PushROSNamespace(
+                namespace)] if namespace else []
+            planner_actions.append(SetParameter(
+                name='use_sim_time', value=sim_time))
+            planner_actions.extend(generate_move_group_launch(moveit).entities)
+            actions.append(GroupAction(actions=planner_actions))
+            return actions
         params = moveit.to_dict()
         limits = moveit_package / \
             f"config/{version}/pilz_cartesian_limits.yaml"
@@ -314,7 +332,7 @@ def start_robot(context, with_moveit=False):
     return actions
 
 
-def generate_launch_description(with_moveit=False):
+def generate_launch_description(with_moveit=False, move_group_only=False):
     arguments = [
         DeclareLaunchArgument(
             "description_package", default_value="openarm_description"
@@ -367,5 +385,5 @@ def generate_launch_description(with_moveit=False):
     return LaunchDescription(
         arguments
         + [OpaqueFunction(function=start_robot,
-                          kwargs={"with_moveit": with_moveit})]
+                          kwargs={'with_moveit': with_moveit, 'move_group_only': move_group_only})]
     )

@@ -13,6 +13,9 @@ FORWARD_TYPES = {
 TRAJECTORY_TYPE = "joint_trajectory_controller/JointTrajectoryController"
 
 
+ROS2_CONTROL_MANAGER = 'moveit_ros_control_interface/Ros2ControlManager'
+
+
 def ordered_joints(components, owner):
     """Return (idx, component, joint) in the configured interface order."""
     indexed = any("idx" in selection for selection in components.values())
@@ -144,7 +147,7 @@ def compile_controllers(config, systems, preset, description):
         manager[name] = {"type": kind}
         startup[state].append(name)
         parameters = {key: value for key, value in definition.items()
-                      if key not in {"type", "components", "initial_state"}}
+                      if key not in {"type", "components", "initial_state", "moveit"}}
         joints, commanded = controller_joints(name, definition, resolved)
         if (not isinstance(joints, list) or not all(isinstance(joint, str) for joint in joints)
                 or len(joints) != len(set(joints))):
@@ -180,3 +183,41 @@ def compile_controllers(config, systems, preset, description):
         if parameters:
             ros_params[f"/**/{name}"] = {"ros__parameters": parameters}
     return ros_params, startup
+
+
+def moveit_parameters(profile, ros_params, namespace):
+    """Build execution settings for move_group from the selected controller profile."""
+    simple = 'moveit_simple_controller_manager/MoveItSimpleControllerManager'
+    plugin = profile.get('moveit_controller_manager', simple)
+    params = {'moveit_controller_manager': plugin,
+              'moveit_manage_controllers': False}
+    if plugin == ROS2_CONTROL_MANAGER:
+        params['ros_control_namespace'] = '/' + namespace
+        return params
+    if plugin != simple:
+        raise ValueError(f'Unsupported MoveIt controller manager: {plugin}')
+
+    mapping = {'controller_names': []}
+    owners = {}
+    for name, definition in profile['controllers'].items():
+        if not definition.get('moveit', False):
+            continue
+        if definition['type'] != TRAJECTORY_TYPE:
+            raise ValueError(
+                f'Controller {name}: moveit requires a JointTrajectoryController')
+        joints = ros_params[f'/**/{name}']['ros__parameters']['joints']
+        for joint in joints:
+            if joint in owners:
+                raise ValueError(
+                    f'MoveIt controllers {owners[joint]} and {name} both cover joint {joint}')
+            owners[joint] = name
+        mapping['controller_names'].append(name)
+        mapping[name] = {
+            'type': 'FollowJointTrajectory', 'action_ns': 'follow_joint_trajectory',
+            'joints': joints, 'default': True,
+        }
+    if not owners:
+        raise ValueError(
+            'Simple MoveIt execution requires a controller with moveit: true')
+    params['moveit_simple_controller_manager'] = mapping
+    return params

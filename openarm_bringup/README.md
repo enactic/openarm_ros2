@@ -96,3 +96,7 @@ ros2 control switch_controllers --strict \
   --deactivate left_forward_position_controller right_forward_position_controller \
   --activate left_joint_trajectory_controller right_joint_trajectory_controller
 ```
+
+The [planning controller file](config/controllers/moveit.yaml) defines the trajectory controllers once for ros2_control and MoveIt. Run `ros2 launch openarm_bimanual_moveit_config demo.launch.py hardware_type:=mock controllers_file:=moveit.yaml` for the complete demo. To start only the planner for an existing bringup, use `move_group.launch.py` with the same preset, hardware, controller file and namespace.
+
+The controller file can set `moveit_controller_manager`. The default `moveit_simple_controller_manager/MoveItSimpleControllerManager` maps controllers tagged `moveit: true` to their trajectory actions. Their resolved trajectory joint sets must be disjoint. With `moveit_ros_control_interface/Ros2ControlManager`, MoveIt discovers active controllers from ros2_control in the launch namespace. Both modes leave switching to ros2_control. These MoveIt settings apply only when starting the planner. Native ROS controller files continue to use the stock MoveIt execution mapping.
