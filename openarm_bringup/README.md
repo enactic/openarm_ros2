@@ -30,7 +30,19 @@ For the two stock assemblies, `v1/default_bimanual` and `v2/default_bimanual`, a
 | --- | --- |
 | `mock` | Uses `mock_components/GenericSystem` with the standard V1 or V2 configuration. |
 | `real` | Uses OpenArm CAN hardware. The default path uses the systems from `openarm_description`. |
+| `mujoco` | Runs the V2 bimanual simulation inside `mujoco_ros2_control` and uses simulation time. |
 | `external` | Publishes the model and starts optional RViz. Supply joint states from an external process. The MoveIt demo also starts `move_group`. |
+
+For MuJoCo on Jazzy, install `ros-jazzy-mujoco-ros2-control`. Run the V2 MoveIt demo with the pedestal scene from [openarm_mujoco](https://github.com/enactic/openarm_mujoco):
+
+```bash
+ros2 launch openarm_bimanual_moveit_config demo.launch.py \
+  robot_preset:=v2/default_bimanual hardware_type:=mujoco \
+  mujoco_model:=/path/to/openarm_mujoco/v2/pedestal/pedestal.xml \
+  mujoco_headless:=true use_rviz:=false
+```
+
+Omit `mujoco_model` to use the default pedestal scene if `openarm_mujoco` and its `mujoco` Python dependency are importable in the launch environment. Set `use_rviz:=true` to plan and execute from RViz. `mujoco_headless` controls the MuJoCo viewer independently.
 
 ## Key Parameters
 
@@ -41,6 +53,7 @@ For the two stock assemblies, `v1/default_bimanual` and `v2/default_bimanual`, a
 | `hardware_type` | Installed profile name, custom YAML path, or built-in `real` / `external` mode. Takes precedence over `use_fake_hardware`. |
 | `use_fake_hardware` | Selects the default backend when `hardware_type` is omitted. Defaults to `true`. |
 | `left_can_interface`, `right_can_interface`, `can_fd` | CAN settings for the default real path. Defaults are `can1`, `can0`, and `true`. |
+| `mujoco_model`, `mujoco_headless` | Scene and viewer defaults for the official MuJoCo hardware plugin when the profile omits the corresponding system parameters. |
 | `controllers_file` | Controller parameters. Use an absolute path or a filename under `runtime_config_package/config/controllers`. Stock bimanual launch files have defaults. |
 | `robot_controller` | Arm controller to start for a stock bimanual assembly using native ROS parameters. Defaults to `joint_trajectory_controller`. |
 | `arm_prefix` | ROS namespace for the robot's nodes and topics, for example `leader`. Defaults to the root namespace. |
@@ -55,3 +68,5 @@ Selecting a hardware YAML replaces the robot preset's `systems`. Put CAN device 
 ```bash
 ros2 launch openarm_bringup openarm.bimanual.launch.py hardware_type:=/path/to/my_robot.yaml
 ```
+
+The optional top-level `runtime` chooses the process that hosts the controllers. It defaults to `ros2_control`, which starts the standard controller manager and loads the hardware plugin declared by each system, including third-party plugins. Set `runtime: mujoco` for a profile that needs the MuJoCo control node and simulation time. The [V2 MuJoCo profile](config/hardware/openarm_v2.0/mujoco.yaml) shows the separate runtime and plugin settings. An explicit `mujoco_model` or `headless` in the system's `params` takes precedence over the launch default.

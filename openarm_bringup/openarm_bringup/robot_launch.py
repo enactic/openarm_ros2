@@ -3,11 +3,13 @@
 """Shared model and controller setup for bringup and MoveIt."""
 
 from pathlib import Path
+import tempfile
 
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, OpaqueFunction
+from launch.actions import DeclareLaunchArgument, OpaqueFunction, RegisterEventHandler
 from launch.conditions import IfCondition
+from launch.event_handlers import OnShutdown
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 import xacro
@@ -66,6 +68,33 @@ def load_hardware_profile(selector, preset, directory):
     return str(path), config
 
 
+def resolve_mujoco_model(path):
+    """Return the given MJCF scene, or openarm_mujoco's V2 pedestal scene."""
+    if path:
+        model = Path(path).expanduser().resolve()
+    else:
+        try:
+            # openarm_mujoco.v2 also imports the mujoco Python package.
+            from openarm_mujoco.v2 import openarm_pedestal_xml
+        except ImportError as error:
+            raise ValueError(
+                "hardware_type:=mujoco needs mujoco_model:=<MJCF path>, or openarm_mujoco "
+                f"importable from the launch Python environment ({error})"
+            ) from error
+        model = Path(openarm_pedestal_xml())
+    if not model.is_file():
+        raise ValueError(f"MuJoCo model not found: {model}")
+    return str(model)
+
+
+def write_hardware_config(config, cleanup):
+    directory = tempfile.TemporaryDirectory(prefix="openarm-hardware-")
+    cleanup.append(directory)
+    path = Path(directory.name) / "hardware.yaml"
+    path.write_text(yaml.safe_dump(config, sort_keys=False))
+    return str(path)
+
+
 def resolve_controllers_file(filename, preset, with_moveit, package):
     if not filename:
         if preset not in STANDARD_BIMANUAL:
@@ -100,9 +129,22 @@ def start_robot(context, with_moveit=False):
     entry = description_package / "urdf/openarm.urdf.xacro"
     hardware_config, config = load_hardware_profile(
         selector, preset, package / 'config/hardware')
-    if config.get('runtime', 'ros2_control') != 'ros2_control':
-        raise ValueError(
-            f"Unknown runtime {config['runtime']!r} in {hardware_config}")
+    cleanup = []
+    runtime = config.get('runtime', 'ros2_control')
+    if runtime not in ('ros2_control', 'mujoco'):
+        raise ValueError(f'Unknown runtime {runtime!r} in {hardware_config}')
+    if runtime == "mujoco":
+        for system in config["systems"].values():
+            if system.get("plugin") == "mujoco_ros2_control/MujocoSystemInterface":
+                params = system.setdefault("params", {})
+                if "mujoco_model" not in params:
+                    params["mujoco_model"] = resolve_mujoco_model(
+                        arg("mujoco_model"))
+                params.setdefault("headless", arg(
+                    "mujoco_headless").lower() in {"true", "1"})
+        hardware_config = write_hardware_config(config, cleanup)
+
+    sim_time = runtime == "mujoco"
     mappings = {
         "robot_preset": preset,
         "ros2_control": "false" if selector == "external" else "true",
@@ -136,7 +178,7 @@ def start_robot(context, with_moveit=False):
         description = xacro.process_file(str(entry), mappings=mappings).toxml()
     # Use this exact expansion in every consumer, including MoveIt and RViz.
     model = {"robot_description": description}
-    clock = {"use_sim_time": False}
+    clock = {"use_sim_time": sim_time}
     namespace = arg("arm_prefix").strip("/")
     manager_name = (
         f"/{namespace}/controller_manager" if namespace else "/controller_manager"
@@ -156,10 +198,18 @@ def start_robot(context, with_moveit=False):
             output="screen",
         ),
     ]
+    if cleanup:
+        def remove_temporary_files(event, context):
+            for directory in cleanup:
+                directory.cleanup()
+
+        actions.append(RegisterEventHandler(
+            OnShutdown(on_shutdown=remove_temporary_files)))
     if selector != "external":
+        # The MuJoCo plugin steps the simulation inside its own control node.
         actions.append(
             Node(
-                package="controller_manager",
+                package="mujoco_ros2_control" if runtime == "mujoco" else "controller_manager",
                 executable="ros2_control_node",
                 namespace=namespace,
                 parameters=[model, *controller_files, clock],
@@ -241,6 +291,12 @@ def generate_launch_description(with_moveit=False):
             description="Installed hardware profile name or YAML path; real and external select built-in launch modes",
         ),
         DeclareLaunchArgument("use_fake_hardware", default_value="true"),
+        DeclareLaunchArgument(
+            "mujoco_model",
+            default_value="",
+            description="MJCF scene for hardware_type:=mujoco; defaults to openarm_mujoco's V2 pedestal (openarm_pedestal_xml())",
+        ),
+        DeclareLaunchArgument("mujoco_headless", default_value="false"),
         DeclareLaunchArgument(
             "robot_controller",
             default_value="joint_trajectory_controller",
