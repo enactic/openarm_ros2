@@ -121,13 +121,12 @@ inline std::optional<double> read_joint_gain(
 
 inline std::vector<MotorGains> joint_gains_by_motor(
     const std::vector<hardware_interface::ComponentInfo>& joints,
-    const std::vector<std::string>& joint_names,
-    const std::vector<size_t>& motor_indices,
+    const JointMotorBindings& bindings,
     const std::vector<MotorGains>& motor_gains) {
   std::vector<MotorGains> gains;
+  const auto& joint_names = bindings.joint_names;
   gains.reserve(joint_names.size());
-  for (size_t i = 0; i < joint_names.size(); ++i) {
-    const auto motor = motor_indices.empty() ? i : motor_indices[i];
+  for (const auto motor : bindings.motor_indices) {
     gains.push_back(motor_gains[motor]);
   }
   for (const auto& joint : joints) {

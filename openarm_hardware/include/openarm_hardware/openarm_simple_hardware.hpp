@@ -77,7 +77,6 @@ class OpenArmHW : public hardware_interface::SystemInterface {
  private:
   // V10 default configuration
   static constexpr size_t ARM_DOF = 7;
-  static constexpr bool ENABLE_GRIPPER = true;
 
   // Default motor configuration for V10
   const std::vector<openarm::damiao_motor::MotorType> DEFAULT_MOTOR_TYPES = {
@@ -101,8 +100,8 @@ class OpenArmHW : public hardware_interface::SystemInterface {
   const uint32_t DEFAULT_GRIPPER_RECV_CAN_ID = 0x18;
 
   // Gains
-  std::vector<double> kp_ = {70.0, 70.0, 70.0, 60.0, 10.0, 10.0, 10.0};
-  std::vector<double> kd_ = {2.75, 2.5, 2.0, 2.0, 0.7, 0.6, 0.5};
+  std::array<double, ARM_DOF> kp_{};
+  std::array<double, ARM_DOF> kd_{};
 
   const double GRIPPER_JOINT_0_POSITION = 0.044;
   const double GRIPPER_JOINT_1_POSITION = 0.0;
@@ -116,7 +115,6 @@ class OpenArmHW : public hardware_interface::SystemInterface {
 
   // Configuration
   std::string can_interface_;
-  std::string arm_prefix_;
   std::string ee_type_;
   bool hand_;
   bool can_fd_;
@@ -147,9 +145,7 @@ class OpenArmHW : public hardware_interface::SystemInterface {
 
   // Helper methods
   void return_to_zero();
-  bool parse_config(const hardware_interface::HardwareInfo& info,
-                    bool explicit_bindings);
-  void generate_joint_names();
+  bool parse_config(const hardware_interface::HardwareInfo& info);
 
   // Gripper mapping functions
   double joint_to_motor_radians(double joint_value);

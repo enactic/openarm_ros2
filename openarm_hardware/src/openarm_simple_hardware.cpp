@@ -29,35 +29,19 @@ namespace openarm_hardware {
 
 OpenArmHW::OpenArmHW() = default;
 
-bool OpenArmHW::parse_config(const hardware_interface::HardwareInfo& info,
-                             bool explicit_bindings) {
+bool OpenArmHW::parse_config(const hardware_interface::HardwareInfo& info) {
   // Parse CAN interface (default: can0)
   auto it = info.hardware_parameters.find("can_interface");
   can_interface_ = (it != info.hardware_parameters.end()) ? it->second : "can0";
 
-  // Parse arm prefix (default: empty for single arm, "left_" or "right_" for
-  // bimanual)
-  it = info.hardware_parameters.find("arm_prefix");
-  arm_prefix_ = (it != info.hardware_parameters.end()) ? it->second : "";
-
   const auto type = info.hardware_parameters.find("ee_type");
-  const auto hand = info.hardware_parameters.find("hand");
-  ee_type_ = type != info.hardware_parameters.end()
-                 ? type->second
-                 : (explicit_bindings && hand == info.hardware_parameters.end()
-                        ? ""
-                        : "parallel_link");
+  ee_type_ = type == info.hardware_parameters.end() ? "" : type->second;
   if (ee_type_ == "None" || ee_type_ == "null") ee_type_.clear();
   if (!ee_type_.empty() && ee_type_ != "parallel_link" &&
       ee_type_ != "pinch_gripper") {
     RCLCPP_ERROR(rclcpp::get_logger("OpenArmHW"), "Unsupported ee_type: %s",
                  ee_type_.c_str());
     return false;
-  }
-  if (hand != info.hardware_parameters.end()) {
-    std::string enabled = hand->second;
-    std::transform(enabled.begin(), enabled.end(), enabled.begin(), ::tolower);
-    if (enabled != "true") ee_type_.clear();
   }
   hand_ = !ee_type_.empty();
 
@@ -72,49 +56,26 @@ bool OpenArmHW::parse_config(const hardware_interface::HardwareInfo& info,
     can_fd_ = (value == "true");
   }
 
-  // Parse control gains
-  for (size_t i = 1; i <= ARM_DOF; ++i) {
-    it = info.hardware_parameters.find("kp" + std::to_string(i));
-    if (it != info.hardware_parameters.end()) {
-      kp_[i - 1] = std::stod(it->second);
-    }
-    it = info.hardware_parameters.find("kd" + std::to_string(i));
-    if (it != info.hardware_parameters.end()) {
-      kd_[i - 1] = std::stod(it->second);
+  // Reject old configurations before connecting to CAN rather than dropping
+  // tuned gains.
+  for (const auto& parameter : info.hardware_parameters) {
+    const auto& key = parameter.first;
+    if (key == "hand" || key == "kp_hand" || key == "kd_hand" ||
+        (key.size() == 3 &&
+         (key.compare(0, 2, "kp") == 0 || key.compare(0, 2, "kd") == 0) &&
+         key[2] >= '1' && key[2] <= '7')) {
+      RCLCPP_ERROR(rclcpp::get_logger("OpenArmHW"),
+                   "Retired hardware parameter '%s': configure ee_type and "
+                   "per-joint gains",
+                   key.c_str());
+      return false;
     }
   }
   RCLCPP_INFO(rclcpp::get_logger("OpenArmHW"),
-              "Configuration: CAN=%s, arm_prefix=%s, hand=%s, can_fd=%s",
-              can_interface_.c_str(), arm_prefix_.c_str(),
-              hand_ ? "enabled" : "disabled", can_fd_ ? "enabled" : "disabled");
+              "Configuration: CAN=%s, ee_type=%s, can_fd=%s",
+              can_interface_.c_str(), ee_type_.c_str(),
+              can_fd_ ? "enabled" : "disabled");
   return true;
-}
-
-void OpenArmHW::generate_joint_names() {
-  joint_names_.clear();
-  // TODO: read from urdf properly and sort in the future.
-  // Currently, the joint names are hardcoded for order consistency to align
-  // with hardware. Generate arm joint names: openarm_{arm_prefix}joint{N}
-  for (size_t i = 1; i <= ARM_DOF; ++i) {
-    std::string joint_name =
-        "openarm_" + arm_prefix_ + "joint" + std::to_string(i);
-    joint_names_.push_back(joint_name);
-  }
-
-  // Generate gripper joint name if enabled
-  if (hand_) {
-    std::string gripper_joint_name = "openarm_" + arm_prefix_ + "finger_joint1";
-    joint_names_.push_back(gripper_joint_name);
-    RCLCPP_INFO(rclcpp::get_logger("OpenArmHW"), "Added gripper joint: %s",
-                gripper_joint_name.c_str());
-  } else {
-    RCLCPP_INFO(rclcpp::get_logger("OpenArmHW"),
-                "Gripper joint NOT added because hand_=false");
-  }
-
-  RCLCPP_INFO(rclcpp::get_logger("OpenArmHW"),
-              "Generated %zu joint names for arm prefix '%s'",
-              joint_names_.size(), arm_prefix_.c_str());
 }
 
 hardware_interface::CallbackReturn OpenArmHW::on_init(
@@ -123,12 +84,7 @@ hardware_interface::CallbackReturn OpenArmHW::on_init(
       CallbackReturn::SUCCESS) {
     return CallbackReturn::ERROR;
   }
-  const bool has_motor_mapping = std::any_of(
-      info.joints.begin(), info.joints.end(), [](const auto& joint) {
-        return joint.parameters.count("motor_id") != 0 ||
-               joint.parameters.count("motor_role") != 0;
-      });
-  if (!parse_config(info, has_motor_mapping)) {
+  if (!parse_config(info)) {
     return CallbackReturn::ERROR;
   }
   auto arm_motor_types = DEFAULT_MOTOR_TYPES;
@@ -137,70 +93,34 @@ hardware_interface::CallbackReturn OpenArmHW::on_init(
   auto gripper_motor_type = DEFAULT_GRIPPER_MOTOR_TYPE;
   auto gripper_send_id = DEFAULT_GRIPPER_SEND_CAN_ID;
   auto gripper_recv_id = DEFAULT_GRIPPER_RECV_CAN_ID;
-  std::vector<size_t> motor_indices;
-  if (has_motor_mapping) {
-    auto motor_types = DEFAULT_MOTOR_TYPES;
-    auto send_ids = DEFAULT_SEND_CAN_IDS;
-    auto recv_ids = DEFAULT_RECV_CAN_IDS;
-    motor_types.push_back(DEFAULT_GRIPPER_MOTOR_TYPE);
-    send_ids.push_back(DEFAULT_GRIPPER_SEND_CAN_ID);
-    recv_ids.push_back(DEFAULT_GRIPPER_RECV_CAN_ID);
-    try {
-      const auto bindings =
-          joint_bindings_by_motor_id(info.joints, send_ids, ARM_DOF, hand_);
-      joint_names_ = bindings.joint_names;
-      motor_indices = bindings.motor_indices;
-      for (size_t i = 0; i < ARM_DOF; ++i) {
-        const auto motor = motor_indices[i];
-        arm_motor_types[i] = motor_types[motor];
-        arm_send_ids[i] = send_ids[motor];
-        arm_recv_ids[i] = recv_ids[motor];
-      }
-      if (hand_) {
-        const auto motor = motor_indices.back();
-        gripper_motor_type = motor_types[motor];
-        gripper_send_id = send_ids[motor];
-        gripper_recv_id = recv_ids[motor];
-      }
-    } catch (const std::invalid_argument& error) {
-      RCLCPP_ERROR(rclcpp::get_logger("OpenArmHW"), "%s", error.what());
-      return CallbackReturn::ERROR;
-    }
-  } else {
-    generate_joint_names();
-  }
-
-  // Validate joint count (7 arm joints + optional gripper)
-  size_t expected_joints = ARM_DOF + (hand_ ? 1 : 0);
-  if (joint_names_.size() != expected_joints) {
-    RCLCPP_ERROR(rclcpp::get_logger("OpenArmHW"),
-                 "Generated %zu joint names, expected %zu", joint_names_.size(),
-                 expected_joints);
-    return CallbackReturn::ERROR;
-  }
-
+  auto motor_types = DEFAULT_MOTOR_TYPES;
+  auto send_ids = DEFAULT_SEND_CAN_IDS;
+  auto recv_ids = DEFAULT_RECV_CAN_IDS;
+  motor_types.push_back(DEFAULT_GRIPPER_MOTOR_TYPE);
+  send_ids.push_back(DEFAULT_GRIPPER_SEND_CAN_ID);
+  recv_ids.push_back(DEFAULT_GRIPPER_RECV_CAN_ID);
   try {
-    std::vector<MotorGains> motor_gains;
-    motor_gains.reserve(ARM_DOF + 1);
+    const auto bindings =
+        joint_bindings_by_motor_id(info.joints, send_ids, ARM_DOF, hand_);
+    joint_names_ = bindings.joint_names;
+    const auto& motor_indices = bindings.motor_indices;
     for (size_t i = 0; i < ARM_DOF; ++i) {
-      motor_gains.push_back({kp_[i], kd_[i]});
+      const auto motor = motor_indices[i];
+      arm_motor_types[i] = motor_types[motor];
+      arm_send_ids[i] = send_ids[motor];
+      arm_recv_ids[i] = recv_ids[motor];
     }
-    MotorGains slot8_gains{GRIPPER_KP, GRIPPER_KD};
-    if (hand_ || std::find(motor_indices.begin(), motor_indices.end(),
-                           ARM_DOF) != motor_indices.end()) {
-      auto it = info.hardware_parameters.find("kp_hand");
-      if (it != info.hardware_parameters.end()) {
-        slot8_gains.kp = std::stod(it->second);
-      }
-      it = info.hardware_parameters.find("kd_hand");
-      if (it != info.hardware_parameters.end()) {
-        slot8_gains.kd = std::stod(it->second);
-      }
+    if (hand_) {
+      const auto motor = motor_indices.back();
+      gripper_motor_type = motor_types[motor];
+      gripper_send_id = send_ids[motor];
+      gripper_recv_id = recv_ids[motor];
     }
-    motor_gains.push_back(slot8_gains);
-
-    const auto gains = joint_gains_by_motor(info.joints, joint_names_,
-                                            motor_indices, motor_gains);
+    const std::vector<MotorGains> motor_defaults = {
+        {70.0, 2.75}, {70.0, 2.5}, {70.0, 2.0}, {60.0, 2.0},
+        {10.0, 0.7},  {10.0, 0.6}, {10.0, 0.5}, {GRIPPER_KP, GRIPPER_KD}};
+    const auto gains =
+        joint_gains_by_motor(info.joints, bindings, motor_defaults);
     for (size_t i = 0; i < ARM_DOF; ++i) {
       kp_[i] = gains[i].kp;
       kd_[i] = gains[i].kd;
