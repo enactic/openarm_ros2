@@ -77,6 +77,26 @@ Selecting a hardware YAML replaces the robot preset's `systems`. Put CAN device 
 ros2 launch openarm_bringup openarm.bimanual.launch.py hardware_type:=/path/to/my_robot.yaml
 ```
 
+The control package owns device names, bus settings, plugin selection and motor bindings. The description resolves component-local joint keys to URDF names and copies the plugin's parameter names and values into `<ros2_control>`. A different hardware plugin can use its own keys.
+
+For the packaged **bimanual** real profile, the device and CAN FD overrides remain launch arguments:
+
+```bash
+ros2 launch openarm_bringup openarm.bimanual.launch.py \
+  robot_preset:=v2/default_bimanual hardware_type:=real left_can_interface:=can3 can_fd:=false
+```
+
+For **single-arm URDF generation**, copy a profile from `config/hardware/openarm_v1.0/standalone/` or `openarm_v2.0/standalone/`. Use `arm.yaml` for a bare arm and `arm_with_gripper.yaml` for its standard gripper. Both templates use `can0`. Set `systems.openarm_hardware_interface.params.can_interface` in the copy to the device wired to this arm (for example, `can3`). V1's `default_single` includes the parallel gripper:
+
+```bash
+cp "$(ros2 pkg prefix --share openarm_bringup)/config/hardware/openarm_v1.0/standalone/arm_with_gripper.yaml" my_arm.yaml
+# Edit can_interface in my_arm.yaml.
+xacro "$(ros2 pkg prefix --share openarm_description)/urdf/openarm.urdf.xacro" \
+  robot_preset:=v1/default_single ros2_control:=true hardware_config:="$PWD/my_arm.yaml" > openarm.urdf
+```
+
+Use the V2 templates with `v2/left_arm`, `v2/right_arm` or their `_with_pinch_gripper` presets. The template supplies the system name; the preset determines the final joint names. These files describe hardware interfaces for a single-arm caller. A launch that also starts controllers supplies its own controller configuration.
+
 The optional top-level `runtime` chooses the process that hosts the controllers. It defaults to `ros2_control`, which starts the standard controller manager and loads the hardware plugin declared by each system, including third-party plugins. Set `runtime: mujoco` for a profile that needs the MuJoCo control node and simulation time. The [V2 MuJoCo profile](config/hardware/openarm_v2.0/mujoco.yaml) shows the separate runtime and plugin settings. An explicit `mujoco_model` or `headless` in the system's `params` takes precedence over the launch default.
 
 A native controller YAML with `ros__parameters` is passed directly to ros2_control. Alternatively, an OpenArm controller file can declare `controllers` by component and stable joint key, with optional `idx` order and `initial_state`. Its `controller_manager.update_rate` sets the read/update/write loop frequency. Bringup resolves joint names and interfaces from the selected hardware and assembled URDF, then loads the listed controllers. Custom assemblies without a startup list can use the controller manager directly.
