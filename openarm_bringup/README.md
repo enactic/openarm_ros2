@@ -110,4 +110,22 @@ The [planning controller file](config/controllers/moveit.yaml) defines the traje
 The controller file can set `moveit_controller_manager`. The default `moveit_simple_controller_manager/MoveItSimpleControllerManager` maps controllers tagged `moveit: true` to their trajectory actions. Their resolved trajectory joint sets must be disjoint. With `moveit_ros_control_interface/Ros2ControlManager`, MoveIt discovers active controllers from ros2_control in the launch namespace. Both modes leave switching to ros2_control. These MoveIt settings apply only when starting the planner. Native ROS controller files continue to use the stock MoveIt execution mapping.
 
 
-OpenArmHW reads `kp` and `kd` from each control joint. A missing gain keeps its existing motor setting. An explicit zero is valid. The gripper uses its configured gains when returning to zero.
+### Explicit OpenArm Motor Bindings
+
+To bind joints explicitly in an `OpenArmHW` system, list `motor_id` values in each component's `joint_params`, in the same order as `joints`. Use unique IDs from the driver's motor table. For a system with `hand: true`, mark the single active gripper joint with `motor_role: [gripper]`. The driver routes that motor through the gripper controls and uses its existing CAN ID pair and motor type. This example uses the standard ID assignment under `systems.<system>.components` in a V2 configuration:
+
+```yaml
+primary_arm:
+  joints: [joint1, joint2, joint3, joint4, joint5, joint6, joint7]
+  joint_params:
+    motor_id: [1, 2, 3, 4, 5, 6, 7]
+primary_arm_end_effector:
+  joints: [joint1]
+  joint_params:
+    motor_id: [8]
+    motor_role: [gripper]
+```
+
+Use `joint2` for the default V1 parallel gripper. `motor_role` identifies the gripper independently of its generated name. Each `joint_params` list has one entry per listed joint. A `null` entry omits that parameter on that joint. When the system omits the explicit motor fields, the driver uses its standard joint mapping.
+
+The legacy gain parameters `kp1`–`kp7` and `kd1`–`kd7` apply to motor IDs `1`–`7`. `kp_hand` and `kd_hand` apply to ID `8`. Joint-level `kp` and `kd` override the corresponding motor defaults individually.
