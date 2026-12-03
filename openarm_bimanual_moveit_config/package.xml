@@ -51,6 +51,11 @@
   <exec_depend>rviz_common</exec_depend>
   <exec_depend>rviz_default_plugins</exec_depend>
 
+  <test_depend>ament_cmake_pytest</test_depend>
+  <test_depend>controller_manager_msgs</test_depend>
+  <test_depend>launch_pytest</test_depend>
+  <test_depend>moveit_msgs</test_depend>
+  <test_depend>rclpy</test_depend>
 
   <export>
       <build_type>ament_cmake</build_type>
