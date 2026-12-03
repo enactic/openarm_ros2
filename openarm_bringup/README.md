@@ -22,6 +22,14 @@ ros2 launch openarm_bringup openarm.bimanual.launch.py arm_type:=v10 use_fake_ha
 - `openarm_bringup/openarm.bimanual.launch.py` starts the dual-arm system.
 - `openarm_bimanual_moveit_config/demo.launch.py` adds MoveIt for the standard V1 and V2 bimanual presets.
 
+With the robot and planner already running, open their RViz interface separately:
+
+```bash
+ros2 launch openarm_bimanual_moveit_config moveit_rviz.launch.py robot_preset:=v2/default_bimanual
+```
+
+Use the same `arm_prefix` and `use_sim_time` as the running nodes. To edit the standard planning groups, run `ros2 launch openarm_bimanual_moveit_config setup_assistant.launch.py` and click **Load Files**. It opens V2 by default; pass `arm_type:=v10` for V1. Bringup starts the controllers listed in its controller file. To load another controller into an existing manager, use `ros2 run controller_manager spawner <controller>`. Both standard models have fixed roots and use the transforms published by `robot_state_publisher`.
+
 ## Hardware Backends
 
 For the two stock assemblies, `v1/default_bimanual` and `v2/default_bimanual`, a bare `hardware_type` such as `mock` selects the profile in the matching bringup directory. Omitting the selector uses `mock` by default or `real` with `use_fake_hardware:=false`. For any custom preset, pass the hardware YAML directly (for example `hardware_type:=./my_robot.yaml`) or use `hardware_type:=external`. Relative paths are resolved from the launch working directory.

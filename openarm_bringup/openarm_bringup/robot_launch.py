@@ -45,6 +45,29 @@ def resolve_preset(arm_type, robot_preset):
     raise ValueError(f'Unknown arm_type: {arm_type}')
 
 
+def standard_moveit_version(preset):
+    if preset not in STANDARD_BIMANUAL:
+        raise ValueError(
+            f'MoveIt supports standard bimanual presets; got {preset!r}')
+    return STANDARD_BIMANUAL[preset]
+
+
+def moveit_rviz_config(path, namespace, context):
+    """Direct the MotionPlanning display to the running move_group namespace."""
+    if not namespace:
+        return str(path)
+    config = yaml.safe_load(Path(path).read_text())
+    for display in config['Visualization Manager']['Displays']:
+        if display.get('Class') == 'moveit_rviz_plugin/MotionPlanning':
+            display['Move Group Namespace'] = '/' + namespace.strip('/')
+    directory = tempfile.TemporaryDirectory(prefix='openarm-moveit-rviz-')
+    namespaced = Path(directory.name) / 'moveit.rviz'
+    namespaced.write_text(yaml.safe_dump(config, sort_keys=False))
+    context.register_event_handler(OnShutdown(
+        on_shutdown=lambda event, context: directory.cleanup()))
+    return str(namespaced)
+
+
 def resolve_hardware(hardware_type, use_fake_hardware):
     if hardware_type:
         return hardware_type
@@ -140,10 +163,7 @@ def start_robot(context, with_moveit=False, move_group_only=False):
     selector = resolve_hardware(arg("hardware_type"), arg("use_fake_hardware"))
     preset = resolve_preset(arg('arm_type'), arg('robot_preset'))
     if with_moveit:
-        if preset not in STANDARD_BIMANUAL:
-            raise ValueError(
-                f'The MoveIt demo supports standard bimanual presets; got {preset!r}')
-        version = STANDARD_BIMANUAL[preset]
+        version = standard_moveit_version(preset)
         trajectory_file = f'config/{version}/moveit_controllers.yaml'
     package = Path(get_package_share_directory("openarm_bringup"))
     description_package = Path(
@@ -312,7 +332,8 @@ def start_robot(context, with_moveit=False, move_group_only=False):
                 output="screen",
             )
         )
-        rviz_config = moveit_package / f"config/{version}/moveit.rviz"
+        rviz_config = moveit_rviz_config(
+            moveit_package / f"config/{version}/moveit.rviz", namespace, context)
     else:
         params = model
         rviz_config = description_package / "rviz/bimanual.rviz"
