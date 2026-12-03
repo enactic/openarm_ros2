@@ -21,6 +21,7 @@
 #include <vector>
 
 #include "hardware_interface/types/hardware_interface_type_values.hpp"
+#include "openarm_hardware/joint_mapping.hpp"
 #include "rclcpp/logging.hpp"
 #include "rclcpp/rclcpp.hpp"
 
@@ -28,7 +29,8 @@ namespace openarm_hardware {
 
 OpenArmHW::OpenArmHW() = default;
 
-bool OpenArmHW::parse_config(const hardware_interface::HardwareInfo& info) {
+bool OpenArmHW::parse_config(const hardware_interface::HardwareInfo& info,
+                             bool explicit_bindings) {
   // Parse CAN interface (default: can0)
   auto it = info.hardware_parameters.find("can_interface");
   can_interface_ = (it != info.hardware_parameters.end()) ? it->second : "can0";
@@ -38,16 +40,26 @@ bool OpenArmHW::parse_config(const hardware_interface::HardwareInfo& info) {
   it = info.hardware_parameters.find("arm_prefix");
   arm_prefix_ = (it != info.hardware_parameters.end()) ? it->second : "";
 
-  // Parse gripper enable (default: true for V10)
-  it = info.hardware_parameters.find("hand");
-  if (it == info.hardware_parameters.end()) {
-    hand_ = true;  // Default to true for V10
-  } else {
-    // Handle both "true"/"True" and "false"/"False"
-    std::string value = it->second;
-    std::transform(value.begin(), value.end(), value.begin(), ::tolower);
-    hand_ = (value == "true");
+  const auto type = info.hardware_parameters.find("ee_type");
+  const auto hand = info.hardware_parameters.find("hand");
+  ee_type_ = type != info.hardware_parameters.end()
+                 ? type->second
+                 : (explicit_bindings && hand == info.hardware_parameters.end()
+                        ? ""
+                        : "parallel_link");
+  if (ee_type_ == "None" || ee_type_ == "null") ee_type_.clear();
+  if (!ee_type_.empty() && ee_type_ != "parallel_link" &&
+      ee_type_ != "pinch_gripper") {
+    RCLCPP_ERROR(rclcpp::get_logger("OpenArmHW"), "Unsupported ee_type: %s",
+                 ee_type_.c_str());
+    return false;
   }
+  if (hand != info.hardware_parameters.end()) {
+    std::string enabled = hand->second;
+    std::transform(enabled.begin(), enabled.end(), enabled.begin(), ::tolower);
+    if (enabled != "true") ee_type_.clear();
+  }
+  hand_ = !ee_type_.empty();
 
   // Parse CAN-FD enable (default: true for V10)
   it = info.hardware_parameters.find("can_fd");
@@ -71,21 +83,6 @@ bool OpenArmHW::parse_config(const hardware_interface::HardwareInfo& info) {
       kd_[i - 1] = std::stod(it->second);
     }
   }
-  // Parse ee_type (default: parallel_link for v10)
-  it = info.hardware_parameters.find("ee_type");
-  ee_type_ =
-      (it != info.hardware_parameters.end()) ? it->second : "parallel_link";
-  if (hand_) {
-    it = info.hardware_parameters.find("kp_hand");
-    if (it != info.hardware_parameters.end()) {
-      gripper_kp_ = std::stod(it->second);
-    }
-    it = info.hardware_parameters.find("kd_hand");
-    if (it != info.hardware_parameters.end()) {
-      gripper_kd_ = std::stod(it->second);
-    }
-  }
-
   RCLCPP_INFO(rclcpp::get_logger("OpenArmHW"),
               "Configuration: CAN=%s, arm_prefix=%s, hand=%s, can_fd=%s",
               can_interface_.c_str(), arm_prefix_.c_str(),
@@ -126,13 +123,52 @@ hardware_interface::CallbackReturn OpenArmHW::on_init(
       CallbackReturn::SUCCESS) {
     return CallbackReturn::ERROR;
   }
-  // Parse configuration
-  if (!parse_config(info)) {
+  const bool has_motor_mapping = std::any_of(
+      info.joints.begin(), info.joints.end(), [](const auto& joint) {
+        return joint.parameters.count("motor_id") != 0 ||
+               joint.parameters.count("motor_role") != 0;
+      });
+  if (!parse_config(info, has_motor_mapping)) {
     return CallbackReturn::ERROR;
   }
-
-  // Generate joint names based on arm prefix
-  generate_joint_names();
+  auto arm_motor_types = DEFAULT_MOTOR_TYPES;
+  auto arm_send_ids = DEFAULT_SEND_CAN_IDS;
+  auto arm_recv_ids = DEFAULT_RECV_CAN_IDS;
+  auto gripper_motor_type = DEFAULT_GRIPPER_MOTOR_TYPE;
+  auto gripper_send_id = DEFAULT_GRIPPER_SEND_CAN_ID;
+  auto gripper_recv_id = DEFAULT_GRIPPER_RECV_CAN_ID;
+  std::vector<size_t> motor_indices;
+  if (has_motor_mapping) {
+    auto motor_types = DEFAULT_MOTOR_TYPES;
+    auto send_ids = DEFAULT_SEND_CAN_IDS;
+    auto recv_ids = DEFAULT_RECV_CAN_IDS;
+    motor_types.push_back(DEFAULT_GRIPPER_MOTOR_TYPE);
+    send_ids.push_back(DEFAULT_GRIPPER_SEND_CAN_ID);
+    recv_ids.push_back(DEFAULT_GRIPPER_RECV_CAN_ID);
+    try {
+      const auto bindings =
+          joint_bindings_by_motor_id(info.joints, send_ids, ARM_DOF, hand_);
+      joint_names_ = bindings.joint_names;
+      motor_indices = bindings.motor_indices;
+      for (size_t i = 0; i < ARM_DOF; ++i) {
+        const auto motor = motor_indices[i];
+        arm_motor_types[i] = motor_types[motor];
+        arm_send_ids[i] = send_ids[motor];
+        arm_recv_ids[i] = recv_ids[motor];
+      }
+      if (hand_) {
+        const auto motor = motor_indices.back();
+        gripper_motor_type = motor_types[motor];
+        gripper_send_id = send_ids[motor];
+        gripper_recv_id = recv_ids[motor];
+      }
+    } catch (const std::invalid_argument& error) {
+      RCLCPP_ERROR(rclcpp::get_logger("OpenArmHW"), "%s", error.what());
+      return CallbackReturn::ERROR;
+    }
+  } else {
+    generate_joint_names();
+  }
 
   // Validate joint count (7 arm joints + optional gripper)
   size_t expected_joints = ARM_DOF + (hand_ ? 1 : 0);
@@ -143,6 +179,41 @@ hardware_interface::CallbackReturn OpenArmHW::on_init(
     return CallbackReturn::ERROR;
   }
 
+  try {
+    std::vector<MotorGains> motor_gains;
+    motor_gains.reserve(ARM_DOF + 1);
+    for (size_t i = 0; i < ARM_DOF; ++i) {
+      motor_gains.push_back({kp_[i], kd_[i]});
+    }
+    MotorGains slot8_gains{GRIPPER_KP, GRIPPER_KD};
+    if (hand_ || std::find(motor_indices.begin(), motor_indices.end(),
+                           ARM_DOF) != motor_indices.end()) {
+      auto it = info.hardware_parameters.find("kp_hand");
+      if (it != info.hardware_parameters.end()) {
+        slot8_gains.kp = std::stod(it->second);
+      }
+      it = info.hardware_parameters.find("kd_hand");
+      if (it != info.hardware_parameters.end()) {
+        slot8_gains.kd = std::stod(it->second);
+      }
+    }
+    motor_gains.push_back(slot8_gains);
+
+    const auto gains = joint_gains_by_motor(info.joints, joint_names_,
+                                            motor_indices, motor_gains);
+    for (size_t i = 0; i < ARM_DOF; ++i) {
+      kp_[i] = gains[i].kp;
+      kd_[i] = gains[i].kd;
+    }
+    if (hand_) {
+      gripper_kp_ = gains[ARM_DOF].kp;
+      gripper_kd_ = gains[ARM_DOF].kd;
+    }
+  } catch (const std::invalid_argument& error) {
+    RCLCPP_ERROR(rclcpp::get_logger("OpenArmHW"), "%s", error.what());
+    return CallbackReturn::ERROR;
+  }
+
   // Initialize OpenArm with configurable CAN-FD setting
   RCLCPP_INFO(rclcpp::get_logger("OpenArmHW"),
               "Initializing OpenArm on %s with CAN-FD %s...",
@@ -150,16 +221,13 @@ hardware_interface::CallbackReturn OpenArmHW::on_init(
   openarm_ =
       std::make_unique<openarm::can::socket::OpenArm>(can_interface_, can_fd_);
 
-  // Initialize arm motors with V10 defaults
-  openarm_->init_arm_motors(DEFAULT_MOTOR_TYPES, DEFAULT_SEND_CAN_IDS,
-                            DEFAULT_RECV_CAN_IDS);
+  openarm_->init_arm_motors(arm_motor_types, arm_send_ids, arm_recv_ids);
 
   // Initialize gripper if enabled
   if (hand_) {
     RCLCPP_INFO(rclcpp::get_logger("OpenArmHW"), "Initializing gripper...");
-    openarm_->init_gripper_motor(DEFAULT_GRIPPER_MOTOR_TYPE,
-                                 DEFAULT_GRIPPER_SEND_CAN_ID,
-                                 DEFAULT_GRIPPER_RECV_CAN_ID);
+    openarm_->init_gripper_motor(gripper_motor_type, gripper_send_id,
+                                 gripper_recv_id);
   }
 
   // Initialize state and command vectors based on generated joint count
@@ -342,7 +410,7 @@ void OpenArmHW::return_to_zero() {
 
     if (hand_) {
       openarm_->get_gripper().mit_control_all(
-          {{GRIPPER_KP, GRIPPER_KD, joint_to_motor_radians(0.0), 0.0, 0.0}});
+          {{gripper_kp_, gripper_kd_, joint_to_motor_radians(0.0), 0.0, 0.0}});
     }
 
     openarm_->recv_all();
