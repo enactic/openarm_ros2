@@ -25,6 +25,8 @@ from launch.launch_description_sources import PythonLaunchDescriptionSource
 import launch_pytest
 from moveit_msgs.action import MoveGroup
 from moveit_msgs.msg import Constraints, JointConstraint, MoveItErrorCodes
+from moveit_msgs.msg import RobotState
+from moveit_msgs.srv import GetStateValidity
 import pytest
 import rclpy
 from rclpy.action import ActionClient
@@ -104,3 +106,17 @@ def test_arm(node, arm_type):
     rclpy.spin_until_future_complete(node, future, timeout_sec=60)
     assert future.result() is not None
     assert future.result().result.error_code.val == MoveItErrorCodes.SUCCESS
+
+
+@pytest.mark.parametrize("arm_type", ["v10", "v20"])
+@pytest.mark.launch(fixture=launch_description)
+def test_robot_is_not_in_collision(node, arm_type):
+    client = node.create_client(GetStateValidity, "/check_state_validity")
+    assert client.wait_for_service(timeout_sec=120)
+    # An empty group_name checks the whole robot, including the links that
+    # no planning group moves. The diff state is the current state.
+    future = client.call_async(GetStateValidity.Request(
+        robot_state=RobotState(is_diff=True)))
+    rclpy.spin_until_future_complete(node, future, timeout_sec=30)
+    assert future.result() is not None
+    assert future.result().valid, future.result().contacts
