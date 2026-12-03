@@ -226,7 +226,7 @@ Visualization Manager:
         Goal State Color: 20; 93; 250
         Interactive Marker Size: 0
         Joint Violation Color: 255; 0; 255
-        Planning Group: upper_body
+        Planning Group: left_arm
         Query Goal State: true
         Query Start State: false
         Show Workspace: false

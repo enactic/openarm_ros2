@@ -1,0 +1,37 @@
+# Copyright 2026 Enactic, Inc.
+# SPDX-License-Identifier: Apache-2.0
+moveit_controller_manager: moveit_simple_controller_manager/MoveItSimpleControllerManager
+controller_manager:
+  update_rate: 100
+
+controllers:
+  joint_state_broadcaster:
+    type: joint_state_broadcaster/JointStateBroadcaster
+
+  left_joint_trajectory_controller:
+    type: joint_trajectory_controller/JointTrajectoryController
+    components: {primary_arm: {}}
+    command_interfaces: [position]
+    state_interfaces: [position]
+    moveit: true
+
+  right_joint_trajectory_controller:
+    type: joint_trajectory_controller/JointTrajectoryController
+    components: {secondary_arm: {}}
+    command_interfaces: [position]
+    state_interfaces: [position]
+    moveit: true
+
+  left_gripper_controller:
+    type: joint_trajectory_controller/JointTrajectoryController
+    components: {primary_arm_end_effector: {}}
+    command_interfaces: [position]
+    state_interfaces: [position]
+    moveit: true
+
+  right_gripper_controller:
+    type: joint_trajectory_controller/JointTrajectoryController
+    components: {secondary_arm_end_effector: {}}
+    command_interfaces: [position]
+    state_interfaces: [position]
+    moveit: true
