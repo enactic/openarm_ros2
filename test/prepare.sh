@@ -22,6 +22,8 @@ set -eux
 source_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 apt-get update
+# test/run.sh uses xvfb-run because RViz needs a display.
+apt-get install -y xvfb
 rosdep update --rosdistro "${ROS_DISTRO}"
 # ros_gz is only for openarm_description's Gazebo launch files.
 rosdep install \

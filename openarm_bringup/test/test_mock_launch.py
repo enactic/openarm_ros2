@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Start bringup with mock hardware and check its controllers."""
+"""Start bringup with mock hardware and check its controllers and RViz."""
 
 import os
 import time
@@ -78,11 +78,24 @@ def wait_for_controllers(node, namespace):
     pytest.fail("Controllers aren't active")
 
 
+def wait_for_rviz(node, namespace):
+    topic = f"{namespace}/robot_description"
+    deadline = time.monotonic() + 60
+    while time.monotonic() < deadline:
+        if any(info.node_name == "rviz2"
+               for info in node.get_subscriptions_info_by_topic(topic)):
+            return
+        time.sleep(1.0)
+    pytest.fail(f"RViz doesn't subscribe to {topic}")
+
+
 @pytest.mark.parametrize("arm_type, arm_prefix", [
     ("v10", ""),
     ("v20", ""),
     ("v20", "leader"),
 ])
 @pytest.mark.launch(fixture=launch_description)
-def test_controllers_are_active(node, arm_type, arm_prefix):
-    wait_for_controllers(node, f"/{arm_prefix}" if arm_prefix else "")
+def test_bringup(node, arm_type, arm_prefix):
+    namespace = f"/{arm_prefix}" if arm_prefix else ""
+    wait_for_controllers(node, namespace)
+    wait_for_rviz(node, namespace)
