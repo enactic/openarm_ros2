@@ -1,0 +1,49 @@
+# Copyright 2026 Enactic, Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+name: Test
+on:
+  push:
+    branches:
+      - '**'
+      - '!dependabot/**'
+    tags:
+      - '**'
+  pull_request:
+concurrency:
+  group: ${{ github.head_ref || github.sha }}-${{ github.workflow }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  test:
+    name: Test
+    runs-on: ubuntu-latest
+    container: ros:jazzy
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      # rosdep can't install these because they aren't in rosdep.
+      - uses: actions/checkout@v7
+        with:
+          repository: enactic/openarm_description
+          path: .ci/openarm_description
+      - uses: actions/checkout@v7
+        with:
+          repository: enactic/openarm_can
+          path: .ci/openarm_can
+      - name: Prepare
+        run: test/prepare.sh
+      - name: Run tests
+        run: test/run.sh /tmp/build
