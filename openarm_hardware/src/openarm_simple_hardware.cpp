@@ -21,6 +21,7 @@
 #include <vector>
 
 #include "hardware_interface/types/hardware_interface_type_values.hpp"
+#include "openarm_hardware/joint_mapping.hpp"
 #include "rclcpp/logging.hpp"
 #include "rclcpp/rclcpp.hpp"
 
@@ -140,6 +141,30 @@ hardware_interface::CallbackReturn OpenArmHW::on_init(
     RCLCPP_ERROR(rclcpp::get_logger("OpenArmHW"),
                  "Generated %zu joint names, expected %zu", joint_names_.size(),
                  expected_joints);
+    return CallbackReturn::ERROR;
+  }
+
+  try {
+    std::vector<MotorGains> motor_gains;
+    motor_gains.reserve(ARM_DOF + 1);
+    for (size_t i = 0; i < ARM_DOF; ++i) {
+      motor_gains.push_back({kp_[i], kd_[i]});
+    }
+    if (hand_) {
+      motor_gains.push_back({gripper_kp_, gripper_kd_});
+    }
+    const auto gains =
+        joint_gains_by_motor(info.joints, joint_names_, motor_gains);
+    for (size_t i = 0; i < ARM_DOF; ++i) {
+      kp_[i] = gains[i].kp;
+      kd_[i] = gains[i].kd;
+    }
+    if (hand_) {
+      gripper_kp_ = gains[ARM_DOF].kp;
+      gripper_kd_ = gains[ARM_DOF].kd;
+    }
+  } catch (const std::invalid_argument& error) {
+    RCLCPP_ERROR(rclcpp::get_logger("OpenArmHW"), "%s", error.what());
     return CallbackReturn::ERROR;
   }
 
@@ -342,7 +367,7 @@ void OpenArmHW::return_to_zero() {
 
     if (hand_) {
       openarm_->get_gripper().mit_control_all(
-          {{GRIPPER_KP, GRIPPER_KD, joint_to_motor_radians(0.0), 0.0, 0.0}});
+          {{gripper_kp_, gripper_kd_, joint_to_motor_radians(0.0), 0.0, 0.0}});
     }
 
     openarm_->recv_all();
