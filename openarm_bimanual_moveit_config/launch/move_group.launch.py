@@ -12,29 +12,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-from moveit_configs_utils import MoveItConfigsBuilder
-from moveit_configs_utils.launches import generate_move_group_launch
-from launch import LaunchDescription, LaunchContext
-from launch.actions import DeclareLaunchArgument, OpaqueFunction
-from launch.substitutions import LaunchConfiguration
-
-
-def move_group_spawner(context: LaunchContext, arm_type):
-    arm_type_str = context.perform_substitution(arm_type)
-    moveit_config = (
-        MoveItConfigsBuilder(
-            "openarm", package_name="openarm_bimanual_moveit_config")
-        .robot_description_semantic(file_path=f"config/{arm_type_str}/openarm_bimanual.srdf")
-        .joint_limits(file_path=f"config/{arm_type_str}/joint_limits.yaml")
-        .robot_description_kinematics(file_path=f"config/{arm_type_str}/kinematics.yaml")
-        .to_moveit_configs()
-    )
-    return generate_move_group_launch(moveit_config).entities
+from openarm_bringup.robot_launch import generate_launch_description as make_launch
 
 
 def generate_launch_description():
-    return LaunchDescription([
-        DeclareLaunchArgument("arm_type", default_value="v20"),
-        OpaqueFunction(function=move_group_spawner, args=[
-                       LaunchConfiguration("arm_type")])
-    ])
+    return make_launch(with_moveit=True, move_group_only=True)
