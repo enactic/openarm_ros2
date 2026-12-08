@@ -80,19 +80,23 @@ def wait_for_controllers(node):
 
 
 @pytest.mark.parametrize("arm_type", ["v10", "v20"])
+@pytest.mark.parametrize("group, joint, position", [
+    ("left_arm", "openarm_left_joint4", 0.6),
+    ("left_gripper", "openarm_left_finger_joint1", 0.02),
+])
 @pytest.mark.launch(fixture=launch_description)
-def test_arm(node, arm_type):
+def test_move(node, arm_type, group, joint, position):
     client = ActionClient(node, MoveGroup, "/move_action")
     assert client.wait_for_server(timeout_sec=120)
     wait_for_controllers(node)
     goal = MoveGroup.Goal()
-    goal.request.group_name = "left_arm"
+    goal.request.group_name = group
     goal.request.num_planning_attempts = 3
     goal.request.allowed_planning_time = 5.0
     goal.request.max_velocity_scaling_factor = 1.0
     goal.request.max_acceleration_scaling_factor = 1.0
     goal.request.goal_constraints = [Constraints(joint_constraints=[
-        JointConstraint(joint_name="openarm_left_joint4", position=0.6,
+        JointConstraint(joint_name=joint, position=position,
                         tolerance_above=0.01, tolerance_below=0.01,
                         weight=1.0),
     ])]
