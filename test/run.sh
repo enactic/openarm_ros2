@@ -49,8 +49,9 @@ source install/setup.bash
 set -u
 # Run only our pytest tests. ament_lint_auto also registers
 # ament_lint_common linters but we use pre-commit for lint. The tests
-# must not run in parallel because they launch the same nodes.
-colcon test \
+# must not run in parallel because they launch the same nodes. RViz
+# needs a display.
+xvfb-run --auto-servernum colcon test \
     --base-paths "${source_dir}" \
     --executor sequential \
     --event-handlers console_direct+ \
