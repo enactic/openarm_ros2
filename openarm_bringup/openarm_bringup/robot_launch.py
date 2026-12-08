@@ -183,11 +183,6 @@ def generate_launch_description(use_moveit=False):
             description="Description package with robot URDF/xacro files.",
         ),
         DeclareLaunchArgument(
-            "description_file",
-            default_value="v20.urdf.xacro",
-            description="Unused; arm_type selects the model.",
-        ),
-        DeclareLaunchArgument(
             "arm_type",
             default_value="openarm_v2.0",
             description="Arm type. Accepts: v1.0, v10, openarm_v1.0, v2.0, v20, openarm_v2.0, etc.",
