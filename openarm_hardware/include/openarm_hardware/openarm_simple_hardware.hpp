@@ -18,7 +18,9 @@
 #include <memory>
 #include <openarm/can/socket/openarm.hpp>
 #include <openarm/damiao_motor/dm_motor_constants.hpp>
+#include <optional>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "hardware_interface/handle.hpp"
@@ -41,6 +43,7 @@ namespace openarm_hardware {
 class OpenArmHW : public hardware_interface::SystemInterface {
  public:
   OpenArmHW();
+  ~OpenArmHW() override;
 
   TEMPLATES__ROS2_CONTROL__VISIBILITY_PUBLIC
   hardware_interface::CallbackReturn on_init(
@@ -64,6 +67,10 @@ class OpenArmHW : public hardware_interface::SystemInterface {
 
   TEMPLATES__ROS2_CONTROL__VISIBILITY_PUBLIC
   hardware_interface::CallbackReturn on_deactivate(
+      const rclcpp_lifecycle::State& previous_state) override;
+
+  TEMPLATES__ROS2_CONTROL__VISIBILITY_PUBLIC
+  hardware_interface::CallbackReturn on_error(
       const rclcpp_lifecycle::State& previous_state) override;
 
   TEMPLATES__ROS2_CONTROL__VISIBILITY_PUBLIC
@@ -121,6 +128,19 @@ class OpenArmHW : public hardware_interface::SystemInterface {
   bool hand_;
   bool can_fd_;
 
+  // A motor is treated as lost when read() has seen no new answer from it
+  // for this long. The bus must have room for all the answers: a saturated
+  // bus (e.g. 750 Hz on CAN 2.0) delays them past it.
+  static constexpr std::chrono::milliseconds FEEDBACK_TIMEOUT{100};
+  // Per motor, arm first and then gripper: the number of answers at the
+  // last read() and since when read() has seen no new one.
+  std::vector<uint64_t> responses_;
+  std::vector<std::optional<std::chrono::steady_clock::time_point>>
+      quiet_since_;
+  // How long on_error() takes to fade the stiffness (kp) out.
+  static constexpr std::chrono::milliseconds RELEASE_DURATION{3000};
+  static constexpr std::chrono::milliseconds RELEASE_STEP{10};
+
   // OpenArm instance
   std::unique_ptr<openarm::can::socket::OpenArm> openarm_;
 
@@ -145,8 +165,16 @@ class OpenArmHW : public hardware_interface::SystemInterface {
       0.0,  // joint7
   };
 
+  // Lowers the arm by fading kp out after an error. read() and write()
+  // aren't called after an error, so this thread is the only user of
+  // openarm_ until it finishes.
+  std::thread release_thread_;
+
   // Helper methods
   void return_to_zero();
+  bool has_lost_feedback();
+  void release();
+  void disable();
   bool parse_config(const hardware_interface::HardwareInfo& info);
   void generate_joint_names();
 
