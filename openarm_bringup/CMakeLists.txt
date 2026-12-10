@@ -40,6 +40,7 @@ if(BUILD_TESTING)
 
   find_package(ament_cmake_pytest REQUIRED)
   ament_add_pytest_test(test_external_launch test/test_external_launch.py TIMEOUT 300)
+  ament_add_pytest_test(test_feedback_loss_launch test/test_feedback_loss_launch.py TIMEOUT 300)
   ament_add_pytest_test(test_mock_launch test/test_mock_launch.py TIMEOUT 600)
   ament_add_pytest_test(test_real_description_launch test/test_real_description_launch.py TIMEOUT 300)
 endif()
