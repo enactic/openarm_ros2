@@ -28,6 +28,12 @@ namespace openarm_hardware {
 
 OpenArmHW::OpenArmHW() = default;
 
+OpenArmHW::~OpenArmHW() {
+  if (release_thread_.joinable()) {
+    release_thread_.join();
+  }
+}
+
 bool OpenArmHW::parse_config(const hardware_interface::HardwareInfo& info) {
   // Parse CAN interface (default: can0)
   auto it = info.hardware_parameters.find("can_interface");
@@ -179,6 +185,13 @@ hardware_interface::CallbackReturn OpenArmHW::on_init(
 
 hardware_interface::CallbackReturn OpenArmHW::on_configure(
     const rclcpp_lifecycle::State& /*previous_state*/) {
+  // Configuring again after an error: let the release finish first.
+  if (release_thread_.joinable()) {
+    release_thread_.join();
+  }
+  // read() is called from here on, also while inactive.
+  responses_.assign(joint_names_.size(), 0);
+  quiet_since_.assign(joint_names_.size(), std::nullopt);
   // Set callback mode to ignore during configuration
   openarm_->refresh_all();
   std::this_thread::sleep_for(std::chrono::milliseconds(100));
@@ -238,15 +251,21 @@ hardware_interface::CallbackReturn OpenArmHW::on_activate(
 hardware_interface::CallbackReturn OpenArmHW::on_deactivate(
     const rclcpp_lifecycle::State& /*previous_state*/) {
   RCLCPP_INFO(rclcpp::get_logger("OpenArmHW"), "Deactivating OpenArm V10...");
-
-  // Disable all motors (like full_arm.cpp exit)
-  for (int i = 0; i < 3; ++i) {
-    openarm_->disable_all();
-    std::this_thread::sleep_for(std::chrono::milliseconds(100));
-    openarm_->recv_all();
-  }
-
+  disable();
   RCLCPP_INFO(rclcpp::get_logger("OpenArmHW"), "OpenArm V10 deactivated");
+  return CallbackReturn::SUCCESS;
+}
+
+hardware_interface::CallbackReturn OpenArmHW::on_error(
+    const rclcpp_lifecycle::State& /*previous_state*/) {
+  // This is called from the control loop, which must not stop for the
+  // release: the other arm's controllers would jump ahead when it resumed.
+  RCLCPP_WARN(rclcpp::get_logger("OpenArmHW"),
+              "Lowering the arm on %s and disabling its motors...",
+              can_interface_.c_str());
+  if (!release_thread_.joinable()) {
+    release_thread_ = std::thread(&OpenArmHW::release, this);
+  }
   return CallbackReturn::SUCCESS;
 }
 
@@ -279,7 +298,80 @@ hardware_interface::return_type OpenArmHW::read(
     }
   }
 
+  // Without this, the last values of a silent motor would look current.
+  if (has_lost_feedback()) {
+    return hardware_interface::return_type::ERROR;
+  }
   return hardware_interface::return_type::OK;
+}
+
+bool OpenArmHW::has_lost_feedback() {
+  // Measured from the first read() without a new answer, not from the last
+  // answer: read() isn't called while ros2_control activates another
+  // system, and such a pause isn't a silent motor.
+  const auto now = std::chrono::steady_clock::now();
+  bool lost = false;
+  size_t index = 0;
+  auto check = [&](const openarm::damiao_motor::DMDeviceCollection& motors) {
+    const auto all_motors = motors.get_motors();
+    for (size_t i = 0; i < all_motors.size(); ++i, ++index) {
+      const auto responses = motors.get_link_stats(i).responses;
+      if (responses != responses_[index]) {
+        responses_[index] = responses;
+        quiet_since_[index].reset();
+      } else if (!quiet_since_[index]) {
+        quiet_since_[index] = now;
+      } else if (now - *quiet_since_[index] > FEEDBACK_TIMEOUT) {
+        RCLCPP_ERROR(rclcpp::get_logger("OpenArmHW"),
+                     "No feedback from motor 0x%02x on %s for %lld ms",
+                     all_motors[i].get_send_can_id(), can_interface_.c_str(),
+                     static_cast<long long>(FEEDBACK_TIMEOUT.count()));
+        lost = true;
+      }
+    }
+  };
+  check(openarm_->get_arm());
+  if (hand_) {
+    check(openarm_->get_gripper());
+  }
+  return lost;
+}
+
+void OpenArmHW::release() {
+  // Keep the last position command and fade kp out, so that gravity lowers
+  // the arm gradually instead of dropping it. The first step has the
+  // position target and gains that write() last sent, so the holding torque
+  // doesn't drop at once and the gripper keeps its grip until kp fades. kd
+  // stays to damp the motion. Motors that don't answer can't be reached and
+  // keep their last command.
+  const int steps = RELEASE_DURATION / RELEASE_STEP;
+  for (int step = 0; step <= steps; ++step) {
+    const double scale = 1.0 - static_cast<double>(step) / steps;
+    std::vector<openarm::damiao_motor::MITParam> arm_params;
+    for (size_t i = 0; i < ARM_DOF; ++i) {
+      arm_params.push_back(
+          {kp_[i] * scale, kd_[i], pos_commands_[i], 0.0, 0.0});
+    }
+    openarm_->get_arm().mit_control_all(arm_params);
+    if (hand_) {
+      openarm_->get_gripper().mit_control_all(
+          {{gripper_kp_ * scale, gripper_kd_,
+            joint_to_motor_radians(pos_commands_[ARM_DOF]), 0.0, 0.0}});
+    }
+    openarm_->recv_all();
+    std::this_thread::sleep_for(RELEASE_STEP);
+  }
+  disable();
+}
+
+void OpenArmHW::disable() {
+  // Repeated because a motor may miss a single frame (like full_arm.cpp
+  // exit).
+  for (int i = 0; i < 3; ++i) {
+    openarm_->disable_all();
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    openarm_->recv_all();
+  }
 }
 
 hardware_interface::return_type OpenArmHW::write(

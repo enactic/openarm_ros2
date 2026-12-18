@@ -30,7 +30,10 @@ jobs:
   test:
     name: Test
     runs-on: ubuntu-latest
-    container: ros:jazzy
+    container:
+      image: ros:jazzy
+      # test_feedback_loss_launch.py creates vcan interfaces.
+      options: --cap-add NET_ADMIN
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7

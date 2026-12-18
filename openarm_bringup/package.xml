@@ -32,12 +32,14 @@
   <exec_depend>ros2_controllers</exec_depend>
   <exec_depend>controller_manager</exec_depend>
   <exec_depend>openarm_description</exec_depend>            
+  <exec_depend>openarm_hardware</exec_depend>
   <exec_depend>rviz2</exec_depend>                        
 
   <test_depend>ament_lint_auto</test_depend>
   <test_depend>ament_lint_common</test_depend>
   <test_depend>ament_cmake_pytest</test_depend>
   <test_depend>controller_manager_msgs</test_depend>
+  <test_depend>iproute2</test_depend>
   <test_depend>launch_pytest</test_depend>
   <test_depend>rclpy</test_depend>
   <test_depend>std_msgs</test_depend>

@@ -27,7 +27,8 @@ find_package(rclcpp REQUIRED)
 find_package(rclcpp_lifecycle REQUIRED)
 
 # Find openarm_can library
-find_package(OpenArmCAN REQUIRED)
+# MotorLinkStats appeared in 1.4.0.
+find_package(OpenArmCAN 1.4.0 REQUIRED)
 
 add_library(${PROJECT_NAME} SHARED
   src/openarm_simple_hardware.cpp
