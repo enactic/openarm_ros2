@@ -36,7 +36,7 @@ ros2 launch openarm_bringup openarm.bimanual.launch.py arm_type:=v10 use_fake_ha
 
 - Robot state publisher
 - Controller manager with ros2_control
-- Joint state broadcaster
+- Joint state broadcasters, one per arm
 - Robot controller (joint trajectory or forward position)
 - Gripper controller
 - RViz2 visualization (unless `use_rviz:=false`)

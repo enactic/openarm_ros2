@@ -211,4 +211,7 @@ def test_release_after_feedback_loss(node, motors):
 
     controllers = active_controllers(node)
     assert "right_joint_trajectory_controller" not in controllers
+    assert "right_joint_state_broadcaster" not in controllers
     assert "left_joint_trajectory_controller" in controllers
+    # The left arm's broadcaster keeps running.
+    assert "left_joint_state_broadcaster" in controllers

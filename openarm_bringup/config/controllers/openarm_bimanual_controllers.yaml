@@ -19,7 +19,12 @@
   ros__parameters:
     update_rate: 750  # Hz
 
-    joint_state_broadcaster:
+    # One per arm: ros2_control stops every controller that reads a failed
+    # system, so a shared broadcaster would stop the other arm's states too.
+    left_joint_state_broadcaster:
+      type: joint_state_broadcaster/JointStateBroadcaster
+
+    right_joint_state_broadcaster:
       type: joint_state_broadcaster/JointStateBroadcaster
 
     left_forward_position_controller:
@@ -45,6 +50,38 @@
 
     right_gripper_controller:
       type: joint_trajectory_controller/JointTrajectoryController
+
+/**/left_joint_state_broadcaster:
+  ros__parameters:
+    joints:
+      - openarm_left_joint1
+      - openarm_left_joint2
+      - openarm_left_joint3
+      - openarm_left_joint4
+      - openarm_left_joint5
+      - openarm_left_joint6
+      - openarm_left_joint7
+      - openarm_left_finger_joint1
+    interfaces:
+      - position
+      - velocity
+      - effort
+
+/**/right_joint_state_broadcaster:
+  ros__parameters:
+    joints:
+      - openarm_right_joint1
+      - openarm_right_joint2
+      - openarm_right_joint3
+      - openarm_right_joint4
+      - openarm_right_joint5
+      - openarm_right_joint6
+      - openarm_right_joint7
+      - openarm_right_finger_joint1
+    interfaces:
+      - position
+      - velocity
+      - effort
 
 /**/left_forward_position_controller:
   ros__parameters:
