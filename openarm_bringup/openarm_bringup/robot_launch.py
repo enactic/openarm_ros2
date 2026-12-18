@@ -125,7 +125,8 @@ def start_robot(context, use_moveit=False):
                 executable="spawner",
                 namespace=namespace,
                 arguments=[
-                    "joint_state_broadcaster",
+                    "left_joint_state_broadcaster",
+                    "right_joint_state_broadcaster",
                     f"left_{controller}",
                     f"right_{controller}",
                     "left_gripper_controller",

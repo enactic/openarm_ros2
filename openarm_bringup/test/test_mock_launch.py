@@ -27,7 +27,8 @@ import pytest
 import rclpy
 
 CONTROLLERS = {
-    "joint_state_broadcaster",
+    "left_joint_state_broadcaster",
+    "right_joint_state_broadcaster",
     "left_joint_trajectory_controller",
     "right_joint_trajectory_controller",
     "left_gripper_controller",
